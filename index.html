@@ -47,6 +47,15 @@
 
   <section class="tile quiz t-play" id="quiz" aria-label="Игра «Знаешь меня?»"></section>
   <section class="tile ideas t-play" id="ideas" aria-label="Идея свидания"></section>
+
+  <section class="chat t-chat" id="chat" aria-label="Чат">
+    <div class="chat-list" id="chat-list"></div>
+    <form class="answer-form chat-form" data-form="chat" id="chat-form">
+      <label class="sr" for="chat-text">Сообщение</label>
+      <textarea id="chat-text" name="chat-text" rows="1" maxlength="2000" placeholder="Сообщение" autocomplete="off"></textarea>
+      <button type="submit" class="send" aria-label="Отправить"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </form>
+  </section>
 </main>
 
 <nav class="nav" id="nav" aria-label="Разделы"></nav>

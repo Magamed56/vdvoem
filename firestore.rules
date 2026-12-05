@@ -5,7 +5,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function ok(space, kind) {
-      return space.matches('^[0-9a-f]{32}$') && (kind == 'items' || kind == 'blobs');
+      return space.matches('^[0-9a-f]{32}$') && (kind == 'items' || kind == 'blobs' || kind == 'chat');
     }
 
     match /spaces/{space}/{kind}/{id} {

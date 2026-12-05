@@ -654,7 +654,8 @@ dialog .input { margin-top: .25rem; color: var(--text); }
 body:not([data-tab="home"]) .t-home,
 body:not([data-tab="lists"]) .t-lists,
 body:not([data-tab="mem"]) .t-mem,
-body:not([data-tab="play"]) .t-play { display: none; }
+body:not([data-tab="play"]) .t-play,
+body:not([data-tab="chat"]) .t-chat { display: none; }
 body.is-locked .top, body.is-locked .grid, body.is-locked .nav { display: none; }
 
 .btn-plus { flex: none; width: 2.75rem; min-height: 2.75rem; padding: 0; }
@@ -906,6 +907,43 @@ body.is-locked .top, body.is-locked .grid, body.is-locked .nav { display: none; 
 .idea-f .filter[aria-pressed="true"] { background: var(--text); border-color: transparent; color: var(--bg); }
 .idea-go { width: 100%; min-height: 3.2rem; margin-top: .5rem; font-size: 1rem; }
 .ideas .pick { margin: .6rem 0 0; }
+
+/* ---------- чат ---------- */
+
+/* чат занимает экран от шапки до нижней панели: сообщения прижаты книзу, поле ввода всегда на виду */
+body[data-tab="chat"] .grid { padding-top: 0; padding-bottom: calc(5.4rem + env(safe-area-inset-bottom)); }
+.chat {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+  width: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  min-height: calc(100vh - var(--top-h, 4.5rem) - 5.4rem - env(safe-area-inset-bottom));
+  min-height: calc(100dvh - var(--top-h, 4.5rem) - 5.4rem - env(safe-area-inset-bottom));
+}
+.chat-list { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: .4rem; padding: 0 .1rem; }
+.chat .msg { align-self: flex-start; max-width: 84%; }
+.chat .msg.mine { align-self: flex-end; }
+.chat .bubble { padding: .5rem .8rem .4rem; }
+.chat-text { white-space: pre-wrap; }
+.chat .msg-time { display: flex; align-items: center; justify-content: flex-end; gap: .25rem; margin-top: .05rem; font-size: .6875rem; }
+.chat .msg-time .ic { width: .95rem; height: .95rem; }
+.chat .msg-time .is-seen { color: var(--mid); }
+.chat-day { align-self: center; padding: .5rem 0 .2rem; font-size: .75rem; font-weight: 600; color: var(--muted); }
+.chat-more { align-self: center; margin-bottom: .4rem; }
+.chat-empty { align-self: center; }
+.chat-form {
+  position: sticky;
+  bottom: calc(5.4rem + env(safe-area-inset-bottom));
+  z-index: 5;
+  margin-top: .6rem;
+  background: var(--nav);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
+.nav button { position: relative; }
+.nav-dot { position: absolute; top: .3rem; right: .5rem; width: .6rem; height: .6rem; border-radius: 50%; background: #FF5C93; }
 
 /* ---------- телефон ---------- */
 

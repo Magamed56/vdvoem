@@ -92,6 +92,8 @@
     plus: '<path d="M5 12h14M12 5v14"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    checks: '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
     calendar: '<rect x="3" y="4.5" width="18" height="17" rx="3"/><path d="M16 2.5v4M8 2.5v4M3 10.5h18"/>',
     message: '<path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H8l-5 4V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5Z"/>',
@@ -304,6 +306,7 @@
       fund: { title: 'Копилка', goal: 0, log: [] },
       mems: [], places: [], letters: [], wishes: [],
       quiz: { self: [{}, {}], guess: [{}, {}] },
+      read: [0, 0],
     };
   }
 
@@ -1177,8 +1180,11 @@
 
   function renderNav() {
     const tab = document.body.dataset.tab;
-    $('#nav').innerHTML = [['home', 'Главная', 'home'], ['lists', 'Списки', 'list'], ['mem', 'Память', 'image'], ['play', 'Игры', 'game']]
-      .map(([k, label, ic]) => `<button type="button" data-action="tab" data-tab="${k}" data-fk="tab-${k}" aria-current="${tab === k}">${icon(ic)}${label}</button>`).join('');
+    const tabs = [['home', 'Главная', 'home'], ['lists', 'Списки', 'list'], ['mem', 'Память', 'image'], ['play', 'Игры', 'game']];
+    if (sync.on) tabs.push(['chat', 'Чат', 'message']);
+    const fresh = tab === 'chat' ? 0 : chatUnread();
+    $('#nav').innerHTML = tabs
+      .map(([k, label, ic]) => `<button type="button" data-action="tab" data-tab="${k}" data-fk="tab-${k}" aria-current="${tab === k}">${icon(ic)}${label}${k === 'chat' && fresh ? `<i class="nav-dot"></i><span class="sr">, новых: ${fresh}</span>` : ''}</button>`).join('');
   }
 
   function applyTheme() {
@@ -1194,7 +1200,9 @@
     const fk = active && active.dataset ? active.dataset.fk : null;
     const events = upcoming();
     ui.todayKey = iso(today());
+    if (document.body.dataset.tab === 'chat' && !sync.on) document.body.dataset.tab = 'home';
     renderTop();
+    setTopH();
     renderHero(events);
     renderQuestion();
     renderNotes();
@@ -1207,6 +1215,8 @@
     renderPast();
     renderQuiz();
     renderIdeas();
+    chatSeen();
+    renderChat();
     renderNav();
     if ($('#settings').open) renderPairBox();
     ui.revealed = false;
@@ -1219,6 +1229,12 @@
 
   if (moved.size) {
     Promise.all([...moved].map(([id, data]) => idbPut(id, data))).then(() => { saveLocal(); moved.clear(); }).catch(() => {});
+  }
+
+  // высота шапки нужна чату: он занимает экран от шапки до нижней панели
+  function setTopH() {
+    const h = $('#top').getBoundingClientRect().height;
+    if (h) document.documentElement.style.setProperty('--top-h', `${Math.ceil(h)}px`);
   }
 
   let renderQueued = false;
@@ -1253,6 +1269,7 @@
     [0, 1].forEach((who) => {
       put(`quiz:self:${who}`, s.quiz.self[who] || {});
       put(`quiz:guess:${who}`, s.quiz.guess[who] || {});
+      if (s.read && s.read[who]) put(`read:${who}`, s.read[who]);
     });
     return d;
   }
@@ -1291,6 +1308,7 @@
       places: list('place:').sort(asc),
       letters: list('letter:').sort(asc),
       wishes: list('wish:').sort(asc),
+      read: [get('read:0') || 0, get('read:1') || 0],
       quiz: {
         self: [get('quiz:self:0') || {}, get('quiz:self:1') || {}],
         guess: [get('quiz:guess:0') || {}, get('quiz:guess:1') || {}],
@@ -1396,6 +1414,7 @@
 
   function syncStop(forget) {
     if (sync.unsub) sync.unsub();
+    chatStop();
     clearTimeout(sync.timer);
     sync.gen += 1;
     Object.assign(sync, { on: false, ready: false, live: false, full: false, starting: false, error: '', unsub: null, settle: null, shadow: {}, seq: new Map() });
@@ -1408,6 +1427,7 @@
   // mode: resume — телефон уже подключён; create — новый общий код; join — подключение по коду
   function syncStart(mode) {
     if (sync.unsub) sync.unsub();
+    chatStop();
     clearTimeout(sync.timer);
     sync.gen += 1;
     const gen = sync.gen;
@@ -1516,6 +1536,7 @@
       }
       sync.ready = true;
       sync.full = fromServer;
+      chatListen();
       clearTimeout(sync.timer);
       if (sync.mode === 'create') pushAll(); else flushUnsent();
       if (sync.settle) { sync.settle.resolve(); sync.settle = null; }
@@ -1637,6 +1658,138 @@
     }
   }
 
+  // ---------- переписка ----------
+  // Сообщения лежат отдельно от записей и тоже шифром. Телефон держит на связи только последние,
+  // более ранние подгружаются кнопкой «Раньше». «Прочитано» — запись read:кто в общих данных.
+
+  const CHAT_PAGE = 60;
+  const CHAT_MAX = 1200;
+  const chat = {
+    list: [], limit: CHAT_PAGE, more: false, unsub: null, gen: 0,
+    cache: new Map(), // расшифрованные сообщения: номер → запись
+    html: null, first: '', stick: true, chain: Promise.resolve(),
+  };
+
+  const chatCol = () => sync.fs.collection(sync.db, 'spaces', sync.space, 'chat');
+  const chatBottom = () => window.scrollTo(0, document.documentElement.scrollHeight);
+
+  function chatStop() {
+    if (chat.unsub) chat.unsub();
+    chat.gen += 1;
+    Object.assign(chat, { list: [], limit: CHAT_PAGE, more: false, unsub: null, cache: new Map(), stick: true });
+  }
+
+  function chatListen() {
+    if (!sync.on || !sync.ready) return;
+    if (chat.unsub) chat.unsub();
+    chat.gen += 1;
+    const gen = chat.gen;
+    const { fs } = sync;
+    chat.unsub = fs.onSnapshot(
+      fs.query(chatCol(), fs.orderBy('t', 'desc'), fs.limit(chat.limit)),
+      { includeMetadataChanges: true },
+      (snap) => { chat.chain = chat.chain.then(() => chatSnap(snap, gen)).catch(() => {}); },
+      (err) => { if (gen === chat.gen) chat.unsub = null; console.warn('Чат:', err && (err.code || err.message)); },
+    );
+  }
+
+  async function chatSnap(snap, gen) {
+    if (gen !== chat.gen) return;
+    const list = [];
+    for (const d of snap.docs) {
+      let m = chat.cache.get(d.id);
+      if (!m) {
+        try {
+          const v = JSON.parse(fromUtf8.decode(await unseal(d.data(), `chat:${d.id}`)));
+          m = { id: d.id, by: v.by === 1 ? 1 : 0, text: String(v.text || ''), ts: Number(v.ts) || 0 };
+        } catch (e) {
+          continue; // чужая или битая запись
+        }
+        if (gen !== chat.gen) return;
+        chat.cache.set(d.id, m);
+      }
+      const t = d.data({ serverTimestamps: 'estimate' }).t;
+      list.push({ ...m, t: t && t.toMillis ? t.toMillis() : m.ts, wait: d.metadata.hasPendingWrites });
+    }
+    chat.list = list.reverse();
+    chat.more = snap.size >= chat.limit && chat.limit < CHAT_MAX;
+    chatSeen();
+    renderChat();
+    renderNav();
+  }
+
+  // без связи сообщение ждёт в телефоне и уходит само, когда связь вернётся
+  function chatSend(text) {
+    if (!sync.on || !sync.ready) return false;
+    const id = uid() + uid();
+    const gen = sync.gen;
+    chat.stick = true;
+    seal(utf8.encode(JSON.stringify({ by: sync.me, text, ts: Date.now() })), `chat:${id}`)
+      .then((data) => (gen === sync.gen ? sync.fs.setDoc(sync.fs.doc(chatCol(), id), data) : null))
+      .catch((e) => console.warn('Чат:', e && (e.code || e.message)));
+    return true;
+  }
+
+  function chatUnread() {
+    if (!sync.on) return 0;
+    const seen = (state.read || [])[sync.me] || 0;
+    return chat.list.filter((m) => m.by !== sync.me && !m.wait && m.t > seen).length;
+  }
+
+  // чат открыт на экране — всё полученное считается прочитанным
+  function chatSeen() {
+    if (!sync.on || lock.on || document.hidden || document.body.dataset.tab !== 'chat') return;
+    let top = 0;
+    for (const m of chat.list) {
+      if (m.by !== sync.me && !m.wait && m.t > top) top = m.t;
+    }
+    if (!Array.isArray(state.read)) state.read = [0, 0];
+    if (top > (state.read[sync.me] || 0)) { state.read[sync.me] = top; save(); }
+  }
+
+  const clock = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  function chatDay(ms) {
+    const d = new Date(ms);
+    const ago = daysBetween(new Date(d.getFullYear(), d.getMonth(), d.getDate()), today());
+    if (ago === 0) return 'Сегодня';
+    if (ago === 1) return 'Вчера';
+    return `${dayMonth(d)}${d.getFullYear() === today().getFullYear() ? '' : ` ${d.getFullYear()}`}`;
+  }
+
+  function renderChat() {
+    const me = sync.me;
+    const seenTo = (state.read || [])[1 - me] || 0;
+    let html = '';
+    if (sync.on) {
+      let day = '';
+      if (chat.more) html += '<button type="button" class="btn btn-sm chat-more" data-action="chat-more">Раньше</button>';
+      for (const m of chat.list) {
+        const at = m.ts || m.t;
+        const key = iso(new Date(at));
+        if (key !== day) { day = key; html += `<p class="chat-day">${chatDay(at)}</p>`; }
+        const mine = m.by === me;
+        let mark = '';
+        if (mine && m.wait) mark = `${icon('clock')}<span class="sr">отправляется</span>`;
+        else if (mine && m.t <= seenTo) mark = `${icon('checks', 'is-seen')}<span class="sr">прочитано</span>`;
+        else if (mine) mark = `${icon('check')}<span class="sr">отправлено</span>`;
+        html += `<div class="msg p${m.by}${mine ? ' mine' : ''}"><div class="bubble"><span class="chat-text">${esc(m.text)}</span><span class="msg-time">${clock(at)}${mark}</span></div></div>`;
+      }
+      if (!chat.list.length) html = '<p class="empty chat-empty">Пусто</p>';
+    }
+    if (html === chat.html) return;
+    const root = document.documentElement;
+    const shown = document.body.dataset.tab === 'chat' && !lock.on;
+    const atEnd = window.innerHeight + window.scrollY >= root.scrollHeight - 120;
+    const before = root.scrollHeight;
+    const first = chat.first;
+    $('#chat-list').innerHTML = html;
+    chat.html = html;
+    chat.first = chat.list.length ? chat.list[0].id : '';
+    if (!shown) return;
+    // новое сообщение — показываем низ; подгрузили ранние — остаёмся на том же месте
+    if (chat.stick || atEnd) { chat.stick = false; chatBottom(); } else if (first && chat.first !== first) window.scrollBy(0, root.scrollHeight - before);
+  }
+
   // ---------- подключение второго телефона ----------
 
   function renderPairBox() {
@@ -1748,6 +1901,7 @@
 
   function retrySync() {
     if (sync.on && !sync.unsub && !sync.starting) syncStart('resume').catch(() => {});
+    else if (sync.on && sync.ready && !chat.unsub) chatListen();
     renderLater();
   }
 
@@ -1883,9 +2037,12 @@
       case 'theme': state.theme = state.theme === 'dark' ? 'light' : 'dark'; save(); render(); break;
       case 'tab':
         document.body.dataset.tab = el.dataset.tab;
-        renderNav();
-        window.scrollTo(0, 0);
+        if (el.dataset.tab === 'chat') { chatSeen(); renderNav(); chatBottom(); } else { renderNav(); window.scrollTo(0, 0); }
         syncMap();
+        break;
+      case 'chat-more':
+        chat.limit = Math.min(CHAT_MAX, chat.limit + CHAT_PAGE);
+        chatListen();
         break;
 
       case 'list': ui.list = el.dataset.list; render(); break;
@@ -2045,7 +2202,9 @@
       return;
     }
     // Enter отправляет ответ, Shift+Enter — новая строка
-    if (e.key === 'Enter' && !e.shiftKey && (e.target.name === 'answer' || e.target.name === 'note')) {
+    // в чате так же на компьютере; на телефоне Enter — новая строка, отправляет кнопка
+    const chatEnter = e.target.name === 'chat-text' && !e.isComposing && matchMedia('(pointer: fine)').matches;
+    if (e.key === 'Enter' && !e.shiftKey && (e.target.name === 'answer' || e.target.name === 'note' || chatEnter)) {
       e.preventDefault();
       e.target.form.requestSubmit();
     }
@@ -2057,6 +2216,13 @@
     if (!kind) return;
     e.preventDefault();
     if (kind === 'pair') { pairGo(); return; }
+    if (kind === 'chat') {
+      const box = f.elements['chat-text'];
+      const text = String(box.value || '').trim();
+      if (text && chatSend(text)) box.value = '';
+      box.focus();
+      return;
+    }
     const val = (field) => String(f.elements[field].value || '').trim();
     const me = state.viewer;
     let celebrate = false;
@@ -2146,6 +2312,7 @@
     retrySync();
   });
   window.addEventListener('online', retrySync);
+  window.addEventListener('resize', setTopH);
 
   // счётчик часов идёт сам; в полночь страница перерисовывается на новый день
   setInterval(() => {
