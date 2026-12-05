@@ -14,7 +14,14 @@
   const CODE_LEN = 20;
   const FB_SDK = 'https://www.gstatic.com/firebasejs/12.0.0';
   // адрес общего хранилища; пока он пустой, общие данные выключены и кнопок для них нет
-  const FIREBASE = { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' };
+  const FIREBASE = {
+    apiKey: 'AIzaSyB7atb8aEBIXptiUvGgFy2qjU6o_xWO_TU',
+    authDomain: 'dnevnik-c6f21.firebaseapp.com',
+    projectId: 'dnevnik-c6f21',
+    storageBucket: 'dnevnik-c6f21.firebasestorage.app',
+    messagingSenderId: '583988573091',
+    appId: '1:583988573091:web:ab8c76fec49bb2704ce016',
+  };
   const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
   const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   const WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
