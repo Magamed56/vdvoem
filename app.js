@@ -1,4 +1,4 @@
-// Дневник — образец. Данные лежат в localStorage этого браузера.
+// Дневник. Записи лежат в этом браузере; общие данные двух телефонов — в хранилище, шифром.
 (() => {
   'use strict';
 
@@ -6,6 +6,15 @@
   const PIN_KEY = 'couple-app-pin';
   const OPEN_KEY = 'couple-app-open';
   const RELOCK_MS = 3 * 60 * 1000;
+  const SYNC_KEY = 'couple-app-sync';
+  const BACKUP_KEY = 'couple-app-backup';
+  const BIO_KEY = 'couple-app-bio';
+  // общий код: 20 знаков без похожих друг на друга букв и цифр
+  const CODE_ABC = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+  const CODE_LEN = 20;
+  const FB_SDK = 'https://www.gstatic.com/firebasejs/12.0.0';
+  // адрес общего хранилища; пока он пустой, общие данные выключены и кнопок для них нет
+  const FIREBASE = { apiKey: '', authDomain: '', projectId: '', storageBucket: '', messagingSenderId: '', appId: '' };
   const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
   const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   const WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
@@ -100,6 +109,9 @@
     dice: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01" stroke-width="2.6"/>',
     game: '<path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-4 3.6C2.4 11.400 2 14.200 2 16a3 3 0 0 0 3 3c1 0 1.500-.500 2-1l1.400-1.400a2 2 0 0 1 1.400-.600h4.400a2 2 0 0 1 1.400.600L17 18c.500.500 1 1 2 1a3 3 0 0 0 3-3c0-1.800-.400-4.600-.700-7.400a4 4 0 0 0-4-3.600Z"/>',
     back: '<path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><path d="m18 9-6 6M12 9l6 6"/>',
+    scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.2M15 10v1.2M9.3 15a3.6 3.6 0 0 0 5.4 0"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+    share: '<path d="M12 15V3M8 7l4-4 4 4"/><path d="M4 13v5a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5"/>',
   };
   const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -147,95 +159,169 @@
     return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} и ${parts[parts.length - 1]}` : parts[0];
   }
 
+  // ---------- фото ----------
+  // Фото лежат отдельно от записей: в IndexedDB этого браузера, а при общих данных ещё и в хранилище.
+  // В записи остаётся только номер фото. На экран фото идёт коротким адресом (blob:),
+  // а не всей картинкой в тексте страницы — иначе с десятками фото каждая перерисовка тормозит.
+
+  const blobs = new Map(); // номер → адрес для показа, что уже загружено в память
+  const blobWait = new Map(); // номер → идёт загрузка
+  const blobTries = new Map(); // номер → сколько раз не нашли
+  const moved = new Map(); // фото из старой записи, переезжающие при запуске в IndexedDB: номер → картинка текстом
+  let idbP = null;
+
+  function idb() {
+    if (!idbP) {
+      idbP = new Promise((res, rej) => {
+        const r = indexedDB.open('couple-app', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('blobs');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+    }
+    return idbP;
+  }
+  function idbDo(mode, fn) {
+    return idb().then((db) => new Promise((res, rej) => {
+      const tx = db.transaction('blobs', mode);
+      const rq = fn(tx.objectStore('blobs'));
+      tx.oncomplete = () => res(rq ? rq.result : undefined);
+      tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error);
+    }));
+  }
+  const idbGet = (id) => idbDo('readonly', (st) => st.get(id));
+  const idbPut = (id, v) => idbDo('readwrite', (st) => st.put(v, id));
+  const idbDel = (id) => idbDo('readwrite', (st) => st.delete(id));
+
+  function showUrl(id, data) {
+    const bytes = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), (ch) => ch.charCodeAt(0));
+    const old = blobs.get(id);
+    if (old) URL.revokeObjectURL(old);
+    blobs.set(id, URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })));
+  }
+
+  async function blobSave(id, data) {
+    await idbPut(id, data);
+    showUrl(id, data);
+    await pushBlob(id);
+  }
+
+  function blobDrop(id) {
+    const old = blobs.get(id);
+    if (old) URL.revokeObjectURL(old);
+    blobs.delete(id);
+    moved.delete(id);
+    idbDel(id).catch(() => {});
+    dropRemoteBlob(id);
+  }
+
+  // Адрес картинки для отрисовки. Если её ещё нет в памяти — вернёт null, догрузит и перерисует страницу.
+  function blobUrl(id) {
+    if (!id) return null;
+    if (blobs.has(id)) return blobs.get(id);
+    if (!blobWait.has(id)) {
+      blobWait.set(id, (async () => {
+        let data = moved.get(id) || await idbGet(id).catch(() => null);
+        if (!data) {
+          data = await fetchBlob(id);
+          if (data) idbPut(id, data).catch(() => {});
+        }
+        if (data) {
+          showUrl(id, data);
+          blobWait.delete(id);
+          blobTries.delete(id);
+          renderLater();
+          return;
+        }
+        // фото ещё не доехало со второго телефона или нет связи — пробуем позже, всё реже
+        const n = blobTries.get(id) || 0;
+        blobTries.set(id, n + 1);
+        if (n < 6) setTimeout(() => { blobWait.delete(id); renderLater(); }, 3000 * 2 ** n);
+      })());
+    }
+    return null;
+  }
+
+  function retryBlobs() {
+    if (!blobTries.size) return;
+    for (const id of blobTries.keys()) blobWait.delete(id);
+    blobTries.clear();
+    renderLater();
+  }
+
+  function migratePhotos(s) {
+    if (typeof s.photo === 'string' && s.photo) {
+      const id = uid() + uid();
+      moved.set(id, s.photo);
+      s.photoId = id;
+    }
+    delete s.photo;
+    if (s.photoId === undefined) s.photoId = null;
+    for (const m of s.mems) {
+      if (typeof m.src === 'string' && m.src) {
+        const id = uid() + uid();
+        moved.set(id, m.src);
+        m.pid = id;
+      }
+      delete m.src;
+      if (m.pid === undefined) m.pid = null;
+    }
+  }
+
+  // порядок в списках держится на времени создания; старым записям раздаём его по текущему порядку
+  function stampAll(s) {
+    const base = 1700000000000;
+    const asc = (list) => list.forEach((x, i) => { if (!x.ts) x.ts = base + i; });
+    const desc = (list) => list.forEach((x, i) => { if (!x.ts) x.ts = base + list.length - i; });
+    desc(s.plans);
+    desc(s.shop);
+    [s.dates, s.wishes, s.fund.log, s.mems, s.places, s.letters].forEach(asc);
+  }
+
   // ---------- данные ----------
 
-  function sample() {
-    const t = today();
-    const k = (n) => iso(addDays(t, -n));
+  // пустое начало: имена и дату задают в настройках
+  function blank() {
     return {
       v: 2,
-      names: ['Мага', 'Любимая'],
-      start: '2025-08-06',
+      clean: 1,
+      setup: true,
+      names: ['Он', 'Она'],
+      start: iso(today()),
       viewer: 0,
       theme: 'dark',
-      photo: null,
-      dates: [
-        { id: 'd1', title: 'Её день рождения', date: '2000-02-14', yearly: true },
-        { id: 'd2', title: 'Его день рождения', date: '2000-05-23', yearly: true },
-        { id: 'd3', title: 'Новый год вдвоём', date: '2026-12-31', yearly: true },
-      ],
-      plans: [
-        { id: 'p1', text: 'Подняться на смотровую Боз-Бёлтёк на закате', cat: 'go', by: 1, done: false },
-        { id: 'p2', text: 'Иссык-Куль на выходные, когда потеплеет', cat: 'trip', by: 0, done: false },
-        { id: 'p3', text: 'Ала-Арча: дойти до водопада Ак-Сай', cat: 'trip', by: 1, done: false },
-        { id: 'p4', text: 'Сходить на каток', cat: 'go', by: 0, done: false },
-        { id: 'p5', text: 'Приготовить манты вместе', cat: 'home', by: 1, done: false },
-        { id: 'p6', text: 'Пересмотреть «Интерстеллар»', cat: 'watch', by: 0, done: false },
-        { id: 'p7', text: 'Ошский базар: специи и сухофрукты', cat: 'go', by: 1, done: false },
-        { id: 'p8', text: 'Встретить рассвет у Южных ворот', cat: 'go', by: 0, done: true },
-        { id: 'p9', text: 'Испечь шарлотку', cat: 'home', by: 1, done: true },
-      ],
-      days: {
-        [k(0)]: { q: QUESTIONS[0], a: [null, 'Как мы в среду шли домой пешком и ели горячую самсу на остановке.'] },
-        [k(1)]: { q: QUESTIONS[1], a: ['Та, что играла в машине по дороге на Иссык-Куль. Название не помню, а дорогу помню.', 'Любая, под которую ты поёшь мимо нот.'] },
-        [k(2)]: { q: QUESTIONS[2], a: ['Бабушкины боорсоки, ещё горячие, с каймаком.', 'Мамины манты с тыквой. До сих пор никто так не умеет.'] },
-        [k(3)]: { q: QUESTIONS[3], a: ['Плавать нормально, а не «по-собачьи».', 'Водить машину. И не бояться парковаться.'] },
-        [k(4)]: { q: QUESTIONS[4], a: ['В Каракол, на горячие источники.', null] },
-      },
-      pick: null,
-      ...extras(),
+      photoId: null,
+      dates: [], plans: [], days: {}, pick: null,
+      notes: [null, null], shop: [],
+      fund: { title: 'Копилка', goal: 0, log: [] },
+      mems: [], places: [], letters: [], wishes: [],
+      quiz: { self: [{}, {}], guess: [{}, {}] },
     };
   }
 
-  // всё, что добавлялось позже, — отдельно, чтобы дописать и в уже сохранённые данные
-  function extras() {
-    const t = today();
-    const k = (n) => iso(addDays(t, -n));
-    const f = (n) => iso(addDays(t, n));
-    return {
-      notes: [null, { text: 'Не забудь шапку, на улице минус. Вечером жду с мандаринами.', at: k(0) }],
-      shop: [
-        { id: 's1', text: 'Мандарины', by: 1, done: false },
-        { id: 's2', text: 'Молоко', by: 0, done: false },
-        { id: 's3', text: 'Лепёшки', by: 1, done: false },
-        { id: 's4', text: 'Чай с чабрецом', by: 1, done: false },
-        { id: 's5', text: 'Яйца', by: 0, done: true },
-      ],
-      fund: {
-        title: 'Иссык-Куль летом',
-        goal: 60000,
-        log: [
-          { id: 'f1', by: 0, sum: 10000, at: k(20) },
-          { id: 'f2', by: 1, sum: 7500, at: k(9) },
-          { id: 'f3', by: 0, sum: 5000, at: k(2) },
-        ],
-      },
-      mems: [
-        { id: 'm1', src: null, text: 'Первая прогулка', at: '2025-08-06', by: 0 },
-        { id: 'm2', src: null, text: 'Чолпон-Ата, закат', at: k(168), by: 1 },
-        { id: 'm3', src: null, text: 'Ала-Арча', at: k(84), by: 0 },
-        { id: 'm4', src: null, text: 'Первый снег', at: k(18), by: 1 },
-      ],
-      places: [
-        { id: 'g1', title: 'Площадь Ала-Тоо', lat: 42.8764, lng: 74.6037 },
-        { id: 'g2', title: 'Ала-Арча', lat: 42.5653, lng: 74.4827 },
-        { id: 'g3', title: 'Чолпон-Ата', lat: 42.6494, lng: 77.0823 },
-        { id: 'g4', title: 'Каракол', lat: 42.4907, lng: 78.3936 },
-      ],
-      letters: [
-        { id: 'l1', by: 1, text: 'Пишу это осенью. Если читаешь — значит, зима уже пришла, а мы всё так же вместе. Обними меня сегодня покрепче.', at: k(40), open: k(0), read: false },
-        { id: 'l2', by: 1, text: 'С Новым годом! Пусть в этом году будет море, горы и много нас.', at: k(5), open: f(26), read: false },
-        { id: 'l3', by: 0, text: 'Через полгода проверим, сбылось ли всё, что мы загадали.', at: k(2), open: f(180), read: false },
-      ],
-      wishes: [
-        { id: 'w1', of: 1, text: 'Беспроводные наушники', price: 4500, taken: false },
-        { id: 'w2', of: 1, text: 'Тёплый плед', price: 1800, taken: false },
-        { id: 'w3', of: 1, text: '«Маленький принц» в красивом издании', price: null, taken: false },
-        { id: 'w4', of: 0, text: 'Термос для походов', price: 1500, taken: false },
-        { id: 'w5', of: 0, text: 'Перчатки', price: null, taken: true },
-      ],
-      quiz: { self: [{}, { 0: 1, 1: 0, 2: 1, 3: 0, 4: 0, 5: 0, 6: 1, 7: 1, 8: 1, 9: 1, 10: 1, 11: 0 }], guess: [{}, {}] },
-    };
+  // Первые версии открывались с записями-примером. Их убираем один раз; всё, что добавили сами, остаётся.
+  // Тексты примера узнаём по отпечаткам, чтобы не держать их в коде.
+  const DEMO_IDS = /^(d[1-3]|p[1-9]|s[1-5]|f[1-3]|m[1-4]|g[1-4]|l[1-3]|w[1-5])$/;
+  const DEMO_TEXTS = new Set([161299374, 1088453835, 1279340698, 1484349517, 1657690733, 2603332592, 2844534954, 2931234667, 2935843556, 3229522960, 3754755046]);
+  function textHash(t) {
+    let h = 5381;
+    for (let i = 0; i < t.length; i += 1) h = (Math.imul(h, 33) ^ t.charCodeAt(i)) >>> 0;
+    return h;
+  }
+  const isDemo = (t) => DEMO_TEXTS.has(textHash(t));
+  function dropDemo(s) {
+    for (const key of ['dates', 'plans', 'shop', 'mems', 'places', 'letters', 'wishes']) s[key] = s[key].filter((x) => !DEMO_IDS.test(x.id));
+    s.fund.log = s.fund.log.filter((x) => !DEMO_IDS.test(x.id));
+    for (const [key, day] of Object.entries(s.days)) {
+      day.a = [0, 1].map((i) => (day.a[i] && !isDemo(day.a[i]) ? day.a[i] : null));
+      if (!day.a[0] && !day.a[1]) delete s.days[key];
+    }
+    s.notes = [0, 1].map((i) => (s.notes[i] && !isDemo(s.notes[i].text) ? s.notes[i] : null));
+    if (isDemo(JSON.stringify(s.quiz.self[1] || {}))) s.quiz.self[1] = {};
+    if (isDemo(`${s.fund.title}|${s.fund.goal}`)) { s.fund.title = 'Копилка'; s.fund.goal = 0; }
+    if (s.pick && !s.plans.some((p) => p.id === s.pick)) s.pick = null;
+    s.clean = 1;
   }
 
   function load() {
@@ -244,17 +330,28 @@
       const s = JSON.parse(localStorage.getItem(KEY));
       if (s && Array.isArray(s.names) && s.start && s.days && Array.isArray(s.plans) && Array.isArray(s.dates)) {
         if (s.theme !== 'light') s.theme = 'dark';
-        const more = extras();
+        const more = blank();
         for (const key of ['notes', 'shop', 'mems', 'places', 'letters', 'wishes']) if (!Array.isArray(s[key])) s[key] = more[key];
         if (!s.fund || !Array.isArray(s.fund.log)) s.fund = more.fund;
         if (!s.quiz || !Array.isArray(s.quiz.self) || !Array.isArray(s.quiz.guess)) s.quiz = more.quiz;
-        return s;
+        if (!s.clean) dropDemo(s);
+        return prepare(s);
       }
-    } catch (e) { /* испорченная запись — берём пример */ }
-    return sample();
+    } catch (e) { /* испорченная запись — начинаем с пустого */ }
+    return prepare(blank());
+  }
+  function prepare(s) {
+    migratePhotos(s);
+    stampAll(s);
+    return s;
+  }
+  function saveLocal() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
+    const ok = saveLocal();
+    syncPush();
+    return ok;
   }
 
   const freshUi = () => ({
@@ -265,11 +362,11 @@
     placeAdd: false, placeDraft: null, placeTitle: '',
     quizMode: 'guess', quizFlash: null,
     ideaBudget: null, ideaWhere: null, idea: null, ideaNone: false, ideaAdded: false,
-    mem: null,
+    mem: null, pair: null, pastN: 30,
   });
 
   let state = load();
-  const ui = { ...freshUi(), todayKey: iso(today()) };
+  const ui = { ...freshUi(), todayKey: iso(today()), invite: null };
 
   function when(key) {
     const n = daysBetween(parse(key), today());
@@ -320,8 +417,8 @@
   }
 
   // ---------- вход по коду ----------
-  // Код закрывает экран от чужих глаз. Сами записи лежат в браузере открыто —
-  // настоящая защита появится вместе с общим входом на сервере.
+  // Код закрывает экран от чужих глаз. В браузере записи лежат открыто,
+  // в общее хранилище уходят только шифром.
 
   const lock = { on: false, mode: 'enter', buf: '', first: '', bad: false, canCancel: false };
 
@@ -354,6 +451,9 @@
     if (!lock.on) { box.innerHTML = ''; return; }
     const title = { enter: 'Введите код', old: 'Старый код', new: 'Придумайте код', repeat: 'Повторите код' }[lock.mode];
     const keys = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" class="key" data-action="key" data-k="${n}">${n}</button>`).join('');
+    let corner = '<span></span>';
+    if (lock.canCancel) corner = `<button type="button" class="key key-ghost" data-action="lock-cancel" aria-label="Отмена">${icon('x')}</button>`;
+    else if (lock.mode === 'enter' && bio.can && bioSaved()) corner = `<button type="button" class="key key-ghost" data-action="bio" aria-label="Войти по лицу или отпечатку">${icon('scan')}</button>`;
     box.innerHTML = `
       <div class="lock-box">
         <span class="brand-mark">${icon('star', 'fill')}</span>
@@ -361,7 +461,7 @@
         <div class="dots${lock.bad ? ' is-bad' : ''}" role="img" aria-label="Введено ${lock.buf.length} из 4">${[0, 1, 2, 3].map((i) => `<i${i < lock.buf.length ? ' class="on"' : ''}></i>`).join('')}</div>
         <div class="pad">
           ${keys}
-          ${lock.canCancel ? `<button type="button" class="key key-ghost" data-action="lock-cancel" aria-label="Отмена">${icon('x')}</button>` : '<span></span>'}
+          ${corner}
           <button type="button" class="key" data-action="key" data-k="0">0</button>
           <button type="button" class="key key-ghost" data-action="key-back" aria-label="Стереть">${icon('back')}</button>
         </div>
@@ -373,6 +473,13 @@
     try { sessionStorage.setItem(OPEN_KEY, '1'); } catch (e) { /* не страшно */ }
     renderLock();
     render();
+    // первый запуск на пустом телефоне: сразу спрашиваем имена и дату (если пришли по приглашению — не нужно)
+    if (state.setup) {
+      delete state.setup;
+      saveLocal();
+      if (!ui.invite && !sync.on) openSettings();
+    }
+    openInvite();
   }
 
   function lockNow() {
@@ -380,6 +487,7 @@
     try { sessionStorage.removeItem(OPEN_KEY); } catch (e) { /* не страшно */ }
     Object.assign(lock, { on: true, mode: 'enter', buf: '', first: '', bad: false, canCancel: false });
     renderLock();
+    bioUnlock();
   }
 
   function checkPin() {
@@ -407,6 +515,74 @@
     if (lock.buf.length === 4) setTimeout(checkPin, 140);
   }
 
+  // ---------- вход по лицу или отпечатку ----------
+  // Телефон сам узнаёт хозяина (Face ID, Touch ID, отпечаток) и отвечает «свой» — тогда экран открывается.
+  // Это такой же замок экрана, как код; код остаётся запасным входом.
+
+  const bio = { can: false, busy: false };
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64u = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0));
+
+  function bioSaved() {
+    try {
+      const b = JSON.parse(localStorage.getItem(BIO_KEY));
+      return b && b.id ? b : null;
+    } catch (e) { return null; }
+  }
+
+  async function bioCheck() {
+    try {
+      bio.can = Boolean(window.PublicKeyCredential) && await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    } catch (e) { bio.can = false; }
+    if (lock.on) renderLock();
+  }
+
+  async function bioEnable() {
+    try {
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          rp: { name: 'Дневник' },
+          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Дневник', displayName: 'Дневник' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+          timeout: 60000,
+          attestation: 'none',
+        },
+      });
+      localStorage.setItem(BIO_KEY, JSON.stringify({ id: b64u(cred.rawId) }));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  async function bioUnlock() {
+    const saved = bioSaved();
+    if (!saved || !bio.can || bio.busy || !lock.on || lock.mode !== 'enter') return;
+    bio.busy = true;
+    try {
+      const got = await navigator.credentials.get({
+        publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          allowCredentials: [{ type: 'public-key', id: unb64u(saved.id), transports: ['internal'] }],
+          userVerification: 'required',
+          timeout: 60000,
+        },
+      });
+      // 33-й байт ответа — флаги; бит 4 значит «человека проверили лицом, пальцем или кодом телефона»
+      const flags = new Uint8Array(got.response.authenticatorData)[32];
+      if ((flags & 4) && lock.on && lock.mode === 'enter') unlock();
+    } catch (e) { /* отменили или не узнали — остаётся код */ }
+    bio.busy = false;
+  }
+
+  function renderBioBtn() {
+    const b = $('#bio-btn');
+    const ua = navigator.userAgent;
+    const label = /iPhone|iPad/.test(ua) ? 'Face ID' : /Macintosh/.test(ua) ? 'Touch ID' : 'Отпечаток';
+    b.hidden = !bio.can;
+    b.textContent = `${label}: ${bioSaved() ? 'вкл' : 'выкл'}`;
+  }
+
   // ---------- отрисовка ----------
 
   function ring(frac, inner, id) {
@@ -426,9 +602,9 @@
     const dark = state.theme === 'dark';
     $('#top').innerHTML = `
       <div class="brand"><span class="brand-mark">${icon('star', 'fill')}</span><h1>Дневник</h1></div>
-      <div class="seg" role="group" aria-label="Кто смотрит">
+      ${sync.on ? '' : `<div class="seg" role="group" aria-label="Кто смотрит">
         ${[0, 1].map((i) => `<button type="button" data-action="viewer" data-i="${i}" data-fk="viewer${i}" aria-pressed="${state.viewer === i}" aria-label="Смотрит ${name(i)}">${ava(i)}<span class="seg-name">${name(i)}</span></button>`).join('')}
-      </div>
+      </div>`}
       <button type="button" class="icon-btn" data-action="theme" data-fk="theme" aria-label="${dark ? 'Включить светлую тему' : 'Включить тёмную тему'}">${icon(dark ? 'sun' : 'moon')}</button>
       <button type="button" class="icon-btn" data-action="settings" data-fk="settings" aria-label="Настройки">${icon('sliders')}</button>`;
   }
@@ -443,14 +619,15 @@
     const start = parse(state.start);
     const n = daysBetween(start, t) + 1;
     const el = $('#hero');
-    el.classList.toggle('has-photo', Boolean(state.photo));
+    const photo = blobUrl(state.photoId);
+    el.classList.toggle('has-photo', Boolean(photo));
 
     const head = `
-      ${state.photo ? `<div class="hero-photo" style="background-image:url('${state.photo}')"></div>` : ''}
+      ${photo ? `<div class="hero-photo" style="background-image:url('${photo}')"></div>` : ''}
       <div class="hero-top">
         <div class="pair">${ava(0)}${ava(1)}</div>
         <div class="pair-names"><strong>${name(0)} и ${name(1)}</strong><span>с ${dayMonth(start)} ${start.getFullYear()}</span></div>
-        <button type="button" class="icon-btn" data-action="photo" data-fk="photo" aria-label="${state.photo ? 'Сменить фото' : 'Добавить фото'}">${icon('camera')}</button>
+        <button type="button" class="icon-btn" data-action="photo" data-fk="photo" aria-label="${state.photoId ? 'Сменить фото' : 'Добавить фото'}">${icon('camera')}</button>
       </div>`;
 
     if (n < 1) {
@@ -472,7 +649,7 @@
 
     el.innerHTML = `${head}
       <p class="big"><span class="big-num">${num(n)}</span><span class="big-word">${dayWord(n)}</span></p>
-      <p class="big-sub">${spanText(s)}</p>
+      ${s.y || s.m ? `<p class="big-sub">${spanText(s)}</p>` : ''}
       <div class="stats">
         <div class="stat"><b>${num(weeks)}</b><span>${plural(weeks, 'неделя', 'недели', 'недель')}</span></div>
         <div class="stat"><b>${num(months)}</b><span>${plural(months, 'месяц', 'месяца', 'месяцев')}</span></div>
@@ -744,9 +921,9 @@
         <button type="button" class="x" data-action="fund-edit" data-fk="fund-edit" aria-label="${ui.fundEdit ? 'Отмена' : 'Изменить цель'}">${icon(ui.fundEdit ? 'x' : 'pen')}</button>
       </div>
       <p class="fund-title">${esc(f.title)}</p>
-      <p class="fund-sum"><b>${num(saved)}</b> из ${num(f.goal)} сом</p>
+      <p class="fund-sum"><b>${num(saved)}</b>${f.goal ? ` из ${num(f.goal)}` : ''} сом</p>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <p class="fund-left">${left ? `${pct}% · осталось ${num(left)}` : 'Цель набрана'}</p>
+      <p class="fund-left">${!f.goal ? 'Цель не задана' : left ? `${pct}% · осталось ${num(left)}` : 'Цель набрана'}</p>
       ${edit}
       <form class="plan-form-row" data-form="fund-add">
         <input class="input" name="sum" type="number" inputmode="numeric" min="1" step="1" required placeholder="Сумма, сом" aria-label="Сколько положили, сом">
@@ -755,11 +932,13 @@
       ${log ? `<ul class="fund-log">${log}</ul>` : ''}`;
   }
 
+  const shot = (m) => blobUrl(m.pid);
+
   function renderMem() {
     const items = [...state.mems].sort((a, b) => (a.at < b.at ? 1 : -1));
     const cells = items.map((m, i) => `
-      <li><button type="button" class="shot g${i % 4}" data-action="mem-open" data-id="${m.id}" data-fk="mem-${m.id}"${m.src ? ` style="background-image:url('${m.src}')"` : ''} aria-label="${esc(m.text || 'Фото')}, ${dateShort(m.at)}">
-        ${m.src ? '' : icon('image')}
+      <li><button type="button" class="shot g${i % 4}" data-action="mem-open" data-id="${m.id}" data-fk="mem-${m.id}"${shot(m) ? ` style="background-image:url('${shot(m)}')"` : ''} aria-label="${esc(m.text || 'Фото')}, ${dateShort(m.at)}">
+        ${shot(m) ? '' : icon('image')}
         <span class="shot-cap"><b>${esc(m.text)}</b><span>${dateShort(m.at)}</span></span>
       </button></li>`).join('');
     $('#mem').innerHTML = `
@@ -776,7 +955,7 @@
     if (!m) return;
     ui.mem = id;
     $('#shot-body').innerHTML = `
-      ${m.src ? `<img class="shot-img" src="${m.src}" alt="">` : `<div class="shot-blank g${state.mems.indexOf(m) % 4}">${icon('image')}</div>`}
+      ${shot(m) ? `<img class="shot-img" src="${shot(m)}" alt="">` : `<div class="shot-blank g${state.mems.indexOf(m) % 4}">${icon('image')}</div>`}
       <form data-form="mem">
         <input class="input" name="text" maxlength="60" placeholder="Подпись" aria-label="Подпись" value="${esc(m.text)}">
         <input class="input" type="date" name="at" required aria-label="Дата" value="${m.at}">
@@ -902,7 +1081,8 @@
       .filter((k) => k < todayKey && (state.days[k].a[0] || state.days[k].a[1]))
       .sort().reverse();
 
-    const cards = keys.map((k) => {
+    // показываем последние, остальные — по кнопке: за год ответов набирается сотни
+    const cards = keys.slice(0, ui.pastN).map((k) => {
       const d = parse(k);
       const day = state.days[k];
       const thread = [0, 1].map((i) => (day.a[i] ? msg(i, esc(day.a[i])) : msg(i, 'Без ответа', 'is-wait'))).join('');
@@ -916,7 +1096,8 @@
 
     $('#past').innerHTML = `
       <h2>Ответы</h2>
-      ${keys.length ? `<ul class="past-grid">${cards}</ul>` : '<p class="empty">Пусто</p>'}`;
+      ${keys.length ? `<ul class="past-grid">${cards}</ul>` : '<p class="empty">Пусто</p>'}
+      ${keys.length > ui.pastN ? '<button type="button" class="btn btn-sm past-more" data-action="past-more" data-fk="past-more">Ещё</button>' : ''}`;
   }
 
   function renderQuiz() {
@@ -1020,12 +1201,547 @@
     renderQuiz();
     renderIdeas();
     renderNav();
+    if ($('#settings').open) renderPairBox();
     ui.revealed = false;
     ui.opened = null;
     if (fk) {
       const el = document.querySelector(`[data-fk="${fk}"]`);
       if (el) el.focus({ preventScroll: true });
     }
+  }
+
+  if (moved.size) {
+    Promise.all([...moved].map(([id, data]) => idbPut(id, data))).then(() => { saveLocal(); moved.clear(); }).catch(() => {});
+  }
+
+  let renderQueued = false;
+  function renderLater() {
+    if (renderQueued) return;
+    renderQueued = true;
+    setTimeout(() => { renderQueued = false; render(); }, 30);
+  }
+
+  // ---------- общие данные ----------
+  // Записи двух телефонов лежат в общем хранилище (Firestore). Перед отправкой каждая запись
+  // шифруется ключом из общего кода, поэтому в хранилище виден только шифр.
+  // Запись разбита на мелкие «документы»: два телефона меняют разное и не затирают друг друга.
+
+  function toDocs(s) {
+    const d = {};
+    const put = (id, v) => { d[id] = JSON.stringify(v); };
+    put('profile', { names: s.names, start: s.start, photoId: s.photoId || null });
+    put('fund', { title: s.fund.title, goal: s.fund.goal });
+    for (const x of s.dates) put(`date:${x.id}`, x);
+    for (const x of s.plans) put(`plan:${x.id}`, x);
+    for (const x of s.shop) put(`shop:${x.id}`, x);
+    for (const x of s.fund.log) put(`flog:${x.id}`, x);
+    for (const x of s.mems) put(`mem:${x.id}`, x);
+    for (const x of s.places) put(`place:${x.id}`, x);
+    for (const x of s.letters) put(`letter:${x.id}`, x);
+    for (const x of s.wishes) put(`wish:${x.id}`, x);
+    for (const [key, day] of Object.entries(s.days)) {
+      day.a.forEach((text, who) => { if (text) put(`ans:${key}:${who}`, { q: day.q, text }); });
+    }
+    s.notes.forEach((n, who) => { if (n) put(`note:${who}`, n); });
+    [0, 1].forEach((who) => {
+      put(`quiz:self:${who}`, s.quiz.self[who] || {});
+      put(`quiz:guess:${who}`, s.quiz.guess[who] || {});
+    });
+    return d;
+  }
+
+  function fromDocs(d, local) {
+    const get = (id) => (d[id] ? JSON.parse(d[id]) : null);
+    const list = (prefix) => Object.keys(d).filter((k) => k.startsWith(prefix)).map((k) => JSON.parse(d[k]));
+    const asc = (a, b) => (a.ts || 0) - (b.ts || 0);
+    const desc = (a, b) => (b.ts || 0) - (a.ts || 0);
+    const profile = get('profile') || { names: local.names, start: local.start, photoId: local.photoId || null };
+    const fund = get('fund') || { title: local.fund.title, goal: local.fund.goal };
+    const days = {};
+    for (const k of Object.keys(d)) {
+      if (!k.startsWith('ans:')) continue;
+      const [, key, who] = k.split(':');
+      const v = JSON.parse(d[k]);
+      if (!days[key]) days[key] = { q: v.q, a: [null, null] };
+      days[key].a[Number(who)] = v.text;
+    }
+    return {
+      v: 2,
+      clean: 1,
+      names: profile.names,
+      start: profile.start,
+      viewer: local.viewer,
+      theme: local.theme,
+      photoId: profile.photoId || null,
+      dates: list('date:').sort(asc),
+      plans: list('plan:').sort(desc),
+      days,
+      pick: local.pick,
+      notes: [get('note:0'), get('note:1')],
+      shop: list('shop:').sort(desc),
+      fund: { title: fund.title, goal: fund.goal, log: list('flog:').sort(asc) },
+      mems: list('mem:').sort(asc),
+      places: list('place:').sort(asc),
+      letters: list('letter:').sort(asc),
+      wishes: list('wish:').sort(asc),
+      quiz: {
+        self: [get('quiz:self:0') || {}, get('quiz:self:1') || {}],
+        guess: [get('quiz:guess:0') || {}, get('quiz:guess:1') || {}],
+      },
+    };
+  }
+
+  const sync = {
+    on: false, ready: false, live: false, full: false, starting: false, mode: '', error: '',
+    code: '', me: 0, gen: 0,
+    fs: null, db: null, key: null, space: '', unsub: null, settle: null, timer: 0,
+    shadow: {}, // что, по нашим сведениям, лежит в хранилище: документ → текст
+    unsent: new Set(), // изменено здесь, а хранилище ещё не подтвердило; переживает перезапуск
+    seq: new Map(), // документ → номер последней отправки
+    chain: Promise.resolve(), out: Promise.resolve(),
+  };
+
+  const utf8 = new TextEncoder();
+  const fromUtf8 = new TextDecoder();
+  const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+  function bytesToB64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  function syncSaved() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SYNC_KEY));
+      return s && typeof s.code === 'string' && s.code.length === CODE_LEN ? s : null;
+    } catch (e) { return null; }
+  }
+  function syncPersist() {
+    // пока подключение не состоялось, ничего не запоминаем: недоделанная пара не должна пережить перезапуск
+    if (!sync.on || (!sync.ready && sync.mode !== 'resume')) return;
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify({ code: sync.code, me: sync.me, unsent: [...sync.unsent] })); } catch (e) { /* не страшно */ }
+  }
+
+  function newCode() {
+    let out = '';
+    while (out.length < CODE_LEN) {
+      for (const b of crypto.getRandomValues(new Uint8Array(32))) {
+        // 240 делится на 30 без остатка: так все буквы выпадают одинаково часто
+        if (b < 240 && out.length < CODE_LEN) out += CODE_ABC[b % CODE_ABC.length];
+      }
+    }
+    return out;
+  }
+  function cleanCode(raw) {
+    const m = /join=([^&\s]+)/.exec(raw);
+    return (m ? m[1] : raw).toUpperCase().split('').filter((ch) => CODE_ABC.includes(ch)).join('');
+  }
+  const codeView = (code) => code.replace(/(.{5})(?=.)/g, '$1-');
+  const inviteLink = () => `${location.origin}${location.pathname}#join=${sync.code}&as=${1 - sync.me}`;
+
+  // из общего кода получаем и ключ шифра, и адрес общей папки; одно из другого не вычислить
+  async function deriveKeys(code) {
+    const base = await crypto.subtle.importKey('raw', utf8.encode(code), 'HKDF', false, ['deriveKey', 'deriveBits']);
+    const params = (info) => ({ name: 'HKDF', hash: 'SHA-256', salt: utf8.encode('vdvoem-v1'), info: utf8.encode(info) });
+    const key = await crypto.subtle.deriveKey(params('records'), base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits(params('space'), base, 128));
+    return { key, space: [...bits].map((b) => b.toString(16).padStart(2, '0')).join('') };
+  }
+
+  // имя документа вшито в шифр: подменить одну запись другой нельзя
+  async function seal(bytes, id) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8.encode(id) }, sync.key, bytes));
+    return { iv: sync.fs.Bytes.fromUint8Array(iv), c: sync.fs.Bytes.fromUint8Array(c), t: sync.fs.serverTimestamp() };
+  }
+  async function unseal(data, id) {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.iv.toUint8Array(), additionalData: utf8.encode(id) }, sync.key, data.c.toUint8Array()));
+  }
+
+  let sdkP = null;
+  function loadSdk() {
+    if (!sdkP) {
+      sdkP = Promise.all([import(`${FB_SDK}/firebase-app.js`), import(`${FB_SDK}/firebase-firestore.js`)])
+        .then(([app, fs]) => {
+          const a = app.initializeApp(FIREBASE);
+          let db;
+          try {
+            db = fs.initializeFirestore(a, { localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() }) });
+          } catch (e) {
+            db = fs.getFirestore(a);
+          }
+          return { fs, db };
+        })
+        .catch((e) => { sdkP = null; throw e; });
+    }
+    return sdkP;
+  }
+
+  function syncFail(err, gen) {
+    if (gen !== undefined && gen !== sync.gen) return;
+    sync.error = String((err && (err.code || err.message)) || err);
+    sync.starting = false;
+    console.warn('Общие данные:', sync.error);
+    clearTimeout(sync.timer);
+    if (sync.settle) { sync.settle.reject(err); sync.settle = null; }
+    renderLater();
+  }
+
+  function syncStop(forget) {
+    if (sync.unsub) sync.unsub();
+    clearTimeout(sync.timer);
+    sync.gen += 1;
+    Object.assign(sync, { on: false, ready: false, live: false, full: false, starting: false, error: '', unsub: null, settle: null, shadow: {}, seq: new Map() });
+    if (forget) {
+      sync.unsent = new Set();
+      try { localStorage.removeItem(SYNC_KEY); } catch (e) { /* не страшно */ }
+    }
+  }
+
+  // mode: resume — телефон уже подключён; create — новый общий код; join — подключение по коду
+  function syncStart(mode) {
+    if (sync.unsub) sync.unsub();
+    clearTimeout(sync.timer);
+    sync.gen += 1;
+    const gen = sync.gen;
+    Object.assign(sync, {
+      on: true, ready: false, live: false, full: false, starting: true, mode, error: '', unsub: null,
+      shadow: mode === 'resume' ? toDocs(state) : {},
+    });
+    return new Promise((resolve, reject) => {
+      sync.settle = { resolve, reject };
+      if (mode !== 'resume') sync.timer = setTimeout(() => syncFail(new Error('timeout'), gen), 25000);
+      (async () => {
+        const { key, space } = await deriveKeys(sync.code);
+        const { fs, db } = await loadSdk();
+        if (gen !== sync.gen) return;
+        Object.assign(sync, { key, space, fs, db });
+        sync.unsub = fs.onSnapshot(
+          fs.collection(db, 'spaces', space, 'items'),
+          { includeMetadataChanges: true },
+          (snap) => { sync.chain = sync.chain.then(() => onSnap(snap, gen)).catch((e) => syncFail(e, gen)); },
+          (err) => { if (gen === sync.gen) sync.unsub = null; syncFail(err, gen); },
+        );
+        sync.starting = false;
+      })().catch((e) => syncFail(e, gen));
+    });
+  }
+
+  async function readAll(snap) {
+    const out = {};
+    await Promise.all(snap.docs.map(async (d) => {
+      try { out[d.id] = fromUtf8.decode(await unseal(d.data(), d.id)); } catch (e) { /* чужая или битая запись — пропускаем */ }
+    }));
+    return out;
+  }
+
+  const busy = (id) => sync.unsent.has(id);
+
+  function adopt() {
+    state = fromDocs(sync.shadow, state);
+    state.viewer = sync.me;
+    saveLocal();
+    renderLater();
+  }
+
+  // всё, что есть на этом телефоне, — в хранилище
+  function pushAll() {
+    sync.shadow = {};
+    syncPush();
+    [state.photoId, ...state.mems.map((m) => m.pid)].filter(Boolean).forEach((id) => { pushBlob(id); });
+  }
+
+  // полная сверка: что изменилось и что удалили, пока этого телефона не было на связи
+  function mergeFull(remote, withDeletes) {
+    // хранилище ответило, а общей папки в нём нет — ничего здесь не стираем, наполняем её заново
+    if (withDeletes && !remote.profile) { pushAll(); return; }
+    let changed = false;
+    for (const id of Object.keys(remote)) {
+      if (busy(id) || remote[id] === sync.shadow[id]) continue;
+      sync.shadow[id] = remote[id];
+      changed = true;
+    }
+    if (withDeletes) {
+      for (const id of Object.keys(sync.shadow)) {
+        if (id in remote || busy(id)) continue;
+        delete sync.shadow[id];
+        changed = true;
+      }
+    }
+    if (changed) adopt();
+  }
+
+  async function mergeChanges(changes, gen) {
+    let changed = false;
+    for (const ch of changes) {
+      const id = ch.doc.id;
+      if (busy(id)) continue;
+      if (ch.type === 'removed') {
+        if (id in sync.shadow) { delete sync.shadow[id]; changed = true; }
+        continue;
+      }
+      let json;
+      try { json = fromUtf8.decode(await unseal(ch.doc.data(), id)); } catch (e) { continue; }
+      if (gen !== sync.gen) return;
+      if (busy(id) || json === sync.shadow[id]) continue;
+      sync.shadow[id] = json;
+      changed = true;
+    }
+    if (changed) adopt();
+  }
+
+  async function onSnap(snap, gen) {
+    if (gen !== sync.gen) return;
+    const fromServer = !snap.metadata.fromCache;
+    if (!sync.ready) {
+      // новый код и подключение ждут ответа сервера; подключённый телефон может начать с сохранённой копии
+      if (!fromServer && (snap.empty || sync.mode !== 'resume')) return;
+      const remote = await readAll(snap);
+      if (gen !== sync.gen) return;
+      if (sync.mode === 'join' && !remote.profile) { syncFail(new Error('no-space'), gen); return; }
+      if (sync.mode === 'create' && remote.profile) sync.mode = 'join';
+      if (sync.mode === 'join') {
+        try { localStorage.setItem(BACKUP_KEY, JSON.stringify(state)); } catch (e) { /* не страшно */ }
+        sync.shadow = remote;
+        adopt();
+      } else if (sync.mode === 'resume') {
+        mergeFull(remote, fromServer);
+      }
+      sync.ready = true;
+      sync.full = fromServer;
+      clearTimeout(sync.timer);
+      if (sync.mode === 'create') pushAll(); else flushUnsent();
+      if (sync.settle) { sync.settle.resolve(); sync.settle = null; }
+    } else if (fromServer && !sync.full) {
+      const remote = await readAll(snap);
+      if (gen !== sync.gen) return;
+      mergeFull(remote, true);
+      sync.full = true;
+    } else {
+      await mergeChanges(snap.docChanges(), gen);
+    }
+    if (gen !== sync.gen) return;
+    if (fromServer) sync.error = '';
+    if (sync.live !== fromServer) {
+      sync.live = fromServer;
+      if (fromServer) retryBlobs();
+      renderLater();
+    }
+  }
+
+  // документ считается неотправленным, пока хранилище не подтвердит запись
+  function track(id) {
+    sync.unsent.add(id);
+    const n = (sync.seq.get(id) || 0) + 1;
+    sync.seq.set(id, n);
+    syncPersist();
+    return n;
+  }
+  function acked(id, n, gen) {
+    if (gen !== sync.gen || sync.seq.get(id) !== n) return;
+    sync.unsent.delete(id);
+    syncPersist();
+  }
+
+  function send(id, json) {
+    const n = track(id);
+    if (!sync.ready) return;
+    const gen = sync.gen;
+    sync.out = sync.out.then(async () => {
+      if (gen !== sync.gen) return;
+      try {
+        const ref = sync.fs.doc(sync.db, 'spaces', sync.space, 'items', id);
+        const done = json === null ? sync.fs.deleteDoc(ref) : sync.fs.setDoc(ref, await seal(utf8.encode(json), id));
+        done.then(() => acked(id, n, gen), (e) => syncFail(e, gen));
+      } catch (e) {
+        syncFail(e, gen);
+      }
+    });
+  }
+
+  // после каждого изменения: отправляем только то, что отличается от хранилища
+  function syncPush() {
+    if (!sync.on) return;
+    const docs = toDocs(state);
+    for (const id of Object.keys(docs)) {
+      if (docs[id] === sync.shadow[id]) continue;
+      sync.shadow[id] = docs[id];
+      send(id, docs[id]);
+    }
+    for (const id of Object.keys(sync.shadow)) {
+      if (id in docs) continue;
+      delete sync.shadow[id];
+      send(id, null);
+    }
+  }
+
+  function flushUnsent() {
+    const ids = [...sync.unsent];
+    if (!ids.length) return;
+    const docs = toDocs(state);
+    for (const id of ids) {
+      if (id.startsWith('blob:')) pushBlob(id.slice(5));
+      else if (id.startsWith('blobdel:')) dropRemoteBlob(id.slice(8));
+      else {
+        const json = id in docs ? docs[id] : null;
+        if (json === null) delete sync.shadow[id]; else sync.shadow[id] = json;
+        send(id, json);
+      }
+    }
+  }
+
+  const blobRef = (id) => sync.fs.doc(sync.db, 'spaces', sync.space, 'blobs', id);
+
+  async function pushBlob(id) {
+    if (!sync.on) return;
+    const key = `blob:${id}`;
+    const n = track(key);
+    if (!sync.ready) return;
+    const gen = sync.gen;
+    try {
+      const url = moved.get(id) || await idbGet(id);
+      if (gen !== sync.gen) return;
+      if (!url) { acked(key, n, gen); return; }
+      const data = await seal(b64ToBytes(url.slice(url.indexOf(',') + 1)), key);
+      sync.fs.setDoc(blobRef(id), data).then(() => acked(key, n, gen), (e) => syncFail(e, gen));
+    } catch (e) {
+      syncFail(e, gen);
+    }
+  }
+
+  function dropRemoteBlob(id) {
+    if (!sync.on) return;
+    const key = `blobdel:${id}`;
+    sync.unsent.delete(`blob:${id}`);
+    const n = track(key);
+    if (!sync.ready) return;
+    const gen = sync.gen;
+    sync.fs.deleteDoc(blobRef(id)).then(() => acked(key, n, gen), (e) => syncFail(e, gen));
+  }
+
+  async function fetchBlob(id) {
+    if (!sync.on || !sync.ready) return null;
+    try {
+      const snap = await sync.fs.getDoc(blobRef(id));
+      if (!snap.exists()) return null;
+      return `data:image/jpeg;base64,${bytesToB64(await unseal(snap.data(), `blob:${id}`))}`;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ---------- подключение второго телефона ----------
+
+  function renderPairBox() {
+    const box = $('#pair-box');
+    if (!FIREBASE.projectId) { box.innerHTML = ''; return; }
+    box.innerHTML = sync.on
+      ? `<p class="pair-state${sync.live ? '' : ' is-off'}">${icon('link')}${sync.live ? 'Общие данные включены' : 'Нет связи'}</p>
+         <code class="pair-code">${codeView(sync.code)}</code>
+         <div class="row">
+           <button class="btn btn-sm btn-main" type="button" data-action="pair-share">${icon('share')}Пригласить</button>
+           <button class="btn btn-sm" type="button" data-action="pair-off">Отключить</button>
+         </div>`
+      : `<div class="row">
+           <button class="btn btn-sm btn-main" type="button" data-action="pair-create">${icon('link')}Общие данные</button>
+           <button class="btn btn-sm" type="button" data-action="pair-join">У меня есть код</button>
+         </div>`;
+  }
+
+  function renderPair() {
+    const p = ui.pair;
+    if (!p) return;
+    if (p.step === 'done') {
+      $('#pair-body').innerHTML = `
+        <div class="pair-form">
+          <h2>Готово</h2>
+          <p class="pair-note">Общий код. Сохраните его: без него записи не открыть</p>
+          <code class="pair-code">${codeView(sync.code)}</code>
+          <div class="row">
+            <button class="btn btn-main" type="button" data-action="pair-share">${icon('share')}Пригласить</button>
+            <button class="btn" type="button" data-action="pair-close">Закрыть</button>
+          </div>
+        </div>`;
+      return;
+    }
+    const join = p.step === 'join';
+    const who = [0, 1].map((i) => `<button type="button" data-action="pair-me" data-i="${i}" aria-pressed="${p.me === i}">${ava(i)}${name(i)}</button>`).join('');
+    $('#pair-body').innerHTML = `
+      <form class="pair-form" data-form="pair">
+        <h2>${join ? 'Подключиться' : 'Общие данные'}</h2>
+        ${join ? `<input class="input pair-input" name="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" required placeholder="Общий код" aria-label="Общий код" value="${esc(p.code)}">` : ''}
+        <p class="pair-note">Чей это телефон</p>
+        <div class="pair-who" role="group" aria-label="Чей это телефон">${who}</div>
+        ${join ? '<p class="pair-note">Записи на этом телефоне заменятся общими</p>' : ''}
+        ${p.msg ? `<p class="pair-err" role="alert">${esc(p.msg)}</p>` : ''}
+        <div class="row">
+          <button class="btn btn-main" type="submit"${p.busy ? ' disabled' : ''}>${p.busy ? 'Подключаем…' : join ? 'Подключиться' : 'Создать'}</button>
+          <button class="btn" type="button" data-action="pair-close">Отмена</button>
+        </div>
+      </form>`;
+  }
+
+  function openPair(step, preset) {
+    ui.pair = { step, me: step === 'join' ? 1 - state.viewer : state.viewer, code: '', msg: '', busy: false, ...preset };
+    renderPair();
+    if ($('#settings').open) $('#settings').close();
+    $('#pair').showModal();
+  }
+
+  async function pairGo() {
+    const p = ui.pair;
+    if (!p || p.busy || p.step === 'done') return;
+    const join = p.step === 'join';
+    const code = join ? cleanCode(p.code) : newCode();
+    if (code.length !== CODE_LEN) { p.msg = 'Проверьте код'; renderPair(); return; }
+    Object.assign(p, { busy: true, msg: '' });
+    renderPair();
+    Object.assign(sync, { code, me: p.me });
+    try {
+      await syncStart(p.step);
+      state.viewer = sync.me;
+      saveLocal();
+      syncPersist();
+      if (join) { ui.pair = null; $('#pair').close(); } else Object.assign(p, { busy: false, step: 'done' });
+    } catch (e) {
+      const none = e && e.message === 'no-space';
+      syncStop(true);
+      Object.assign(p, { busy: false, msg: none ? 'Такого кода нет. Проверьте код' : 'Нет связи. Попробуйте ещё раз' });
+    }
+    renderPair();
+    render();
+  }
+
+  async function sharePair(btn) {
+    const url = inviteLink();
+    try {
+      if (navigator.share) { await navigator.share({ url }); return; }
+      await navigator.clipboard.writeText(url);
+      btn.textContent = 'Ссылка скопирована';
+    } catch (e) {
+      if (!e || e.name !== 'AbortError') window.prompt('Ссылка для второго телефона', url);
+    }
+  }
+
+  // приглашение приходит ссылкой: код лежит после # и на сервер сайта не уходит
+  function readInvite() {
+    const m = /join=([^&]+)/.exec(location.hash);
+    if (!m) return;
+    const as = /as=([01])/.exec(location.hash);
+    ui.invite = { code: cleanCode(decodeURIComponent(m[1])), me: as ? Number(as[1]) : 1 };
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  function openInvite() {
+    if (!ui.invite || lock.on || !FIREBASE.projectId) return;
+    const inv = ui.invite;
+    ui.invite = null;
+    if (sync.on) return;
+    openPair('join', { me: inv.me, code: codeView(inv.code) });
+  }
+
+  function retrySync() {
+    if (sync.on && !sync.unsub && !sync.starting) syncStart('resume').catch(() => {});
+    renderLater();
   }
 
   // ---------- действия ----------
@@ -1084,41 +1800,45 @@
 
   async function shrink(file, max, quality) {
     const bmp = await createImageBitmap(file);
-    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * k);
-    c.height = Math.round(bmp.height * k);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', quality);
+    let side = max;
+    for (;;) {
+      const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k);
+      c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/jpeg', quality);
+      // одно фото должно помещаться в одну запись общего хранилища (до 1 МБ)
+      if (url.length < 1200000 || side < 500) return url;
+      side = Math.round(side * 0.8);
+    }
   }
 
   async function setPhoto(file) {
     try {
-      const before = state.photo;
-      state.photo = await shrink(file, 1400, 0.82);
-      if (!save()) {
-        state.photo = before;
-        alert('Фото не поместилось в память браузера');
-      }
+      const id = uid() + uid();
+      await blobSave(id, await shrink(file, 1400, 0.82));
+      const before = state.photoId;
+      state.photoId = id;
+      save();
+      if (before) blobDrop(before);
       render();
     } catch (e) {
-      alert('Не получилось открыть это фото');
+      alert('Не получилось сохранить это фото');
     }
   }
 
   async function addMem(file) {
     try {
-      const m = { id: uid(), src: await shrink(file, 1000, 0.76), text: '', at: iso(today()), by: state.viewer };
+      const pid = uid() + uid();
+      await blobSave(pid, await shrink(file, 1000, 0.76));
+      const m = { id: uid(), pid, text: '', at: iso(today()), by: state.viewer, ts: Date.now() };
       state.mems.push(m);
-      if (!save()) {
-        state.mems.pop();
-        alert('Память браузера заполнена');
-        return;
-      }
+      save();
       render();
       openMem(m.id);
     } catch (e) {
-      alert('Не получилось открыть это фото');
+      alert('Не получилось сохранить это фото');
     }
   }
 
@@ -1127,7 +1847,9 @@
     f.elements.n0.value = state.names[0];
     f.elements.n1.value = state.names[1];
     f.elements.start.value = state.start;
-    $('#photo-remove').hidden = !state.photo;
+    $('#photo-remove').hidden = !state.photoId;
+    renderBioBtn();
+    renderPairBox();
     $('#settings').showModal();
   }
 
@@ -1147,6 +1869,7 @@
         break;
 
       case 'viewer':
+        if (sync.on) break;
         state.viewer = Number(el.dataset.i);
         Object.assign(ui, { draft: '', noteDraft: '', noteEdit: false, wishOf: null, wishDraft: '', wishPrice: '', quizFlash: null, letterForm: false });
         save(); render(); break;
@@ -1193,6 +1916,8 @@
       case 'mem-close': $('#shot').close(); break;
       case 'mem-del':
         if (confirm('Удалить воспоминание?')) {
+          const gone = state.mems.find((x) => x.id === ui.mem);
+          if (gone && gone.pid) blobDrop(gone.pid);
           state.mems = state.mems.filter((x) => x.id !== ui.mem);
           save(); $('#shot').close(); render();
         }
@@ -1236,23 +1961,37 @@
       case 'idea-plan': {
         const idea = ui.idea === null ? null : IDEAS[ui.idea];
         if (!idea || ui.ideaAdded) break;
-        state.plans.unshift({ id: uid(), text: idea[0], cat: WHERE_CAT[idea[2]], by: me, done: false });
+        state.plans.unshift({ id: uid(), text: idea[0], cat: WHERE_CAT[idea[2]], by: me, done: false, ts: Date.now() });
         ui.ideaAdded = true;
         save(); render(); break;
       }
 
       case 'photo': $('#photo-input').click(); break;
-      case 'photo-remove': state.photo = null; save(); $('#settings').close(); render(); break;
+      case 'photo-remove': if (state.photoId) blobDrop(state.photoId); state.photoId = null; save(); $('#settings').close(); render(); break;
       case 'settings': openSettings(); break;
       case 'settings-close': $('#settings').close(); break;
-      case 'reset':
-        if (confirm('Вернуть пример? Ваши записи в этом браузере сотрутся.')) {
-          const theme = state.theme;
-          state = sample(); state.theme = theme;
-          Object.assign(ui, freshUi());
-          save(); $('#settings').close(); render();
-          fitMap();
+      case 'past-more': ui.pastN += 30; render(); break;
+
+      case 'bio': bioUnlock(); break;
+      case 'bio-toggle':
+        if (bioSaved()) {
+          try { localStorage.removeItem(BIO_KEY); } catch (e) { /* не страшно */ }
+          renderBioBtn();
+        } else {
+          bioEnable().then((ok) => {
+            if (ok) renderBioBtn();
+            else alert('Не получилось включить. Проверьте, что на телефоне настроен вход по лицу или отпечатку.');
+          });
         }
+        break;
+
+      case 'pair-create': openPair('create'); break;
+      case 'pair-join': openPair('join'); break;
+      case 'pair-me': if (ui.pair && !ui.pair.busy) { ui.pair.me = Number(el.dataset.i); renderPair(); } break;
+      case 'pair-close': ui.pair = null; $('#pair').close(); break;
+      case 'pair-share': sharePair(el); break;
+      case 'pair-off':
+        if (confirm('Отключить общие данные на этом телефоне? Записи останутся здесь.')) { syncStop(true); render(); }
         break;
       default:
     }
@@ -1262,6 +2001,7 @@
     const el = e.target;
     const drafts = { answer: 'draft', 'plan-text': 'planDraft', 'shop-text': 'shopDraft', note: 'noteDraft', 'wish-text': 'wishDraft', 'wish-price': 'wishPrice', 'place-title': 'placeTitle', letter: 'letterDraft' };
     if (drafts[el.name]) ui[drafts[el.name]] = el.value;
+    if (el.name === 'pair-code' && ui.pair) ui.pair.code = el.value;
   });
 
   document.addEventListener('change', (e) => {
@@ -1309,6 +2049,7 @@
     const kind = f.id === 'settings-form' ? 'settings' : f.dataset.form;
     if (!kind) return;
     e.preventDefault();
+    if (kind === 'pair') { pairGo(); return; }
     const val = (field) => String(f.elements[field].value || '').trim();
     const me = state.viewer;
     let celebrate = false;
@@ -1325,18 +2066,18 @@
     } else if (kind === 'plan') {
       const text = val('plan-text');
       if (!text) return;
-      state.plans.unshift({ id: uid(), text, cat: ui.planCat, by: me, done: false });
+      state.plans.unshift({ id: uid(), text, cat: ui.planCat, by: me, done: false, ts: Date.now() });
       ui.planDraft = '';
     } else if (kind === 'shop') {
       const text = val('shop-text');
       if (!text) return;
-      state.shop.unshift({ id: uid(), text, by: me, done: false });
+      state.shop.unshift({ id: uid(), text, by: me, done: false, ts: Date.now() });
       ui.shopDraft = '';
     } else if (kind === 'wish') {
       const text = val('wish-text');
       if (!text) return;
       const price = Math.round(Number(val('wish-price')));
-      state.wishes.push({ id: uid(), of: me, text, price: price > 0 ? price : null, taken: false });
+      state.wishes.push({ id: uid(), of: me, text, price: price > 0 ? price : null, taken: false, ts: Date.now() });
       ui.wishDraft = '';
       ui.wishPrice = '';
     } else if (kind === 'note') {
@@ -1348,7 +2089,7 @@
     } else if (kind === 'fund-add') {
       const sum = Math.round(Number(val('sum')));
       if (!(sum > 0)) return;
-      state.fund.log.push({ id: uid(), by: me, sum, at: iso(today()) });
+      state.fund.log.push({ id: uid(), by: me, sum, at: iso(today()), ts: Date.now() });
     } else if (kind === 'fund-goal') {
       const title = val('title');
       const goal = Math.round(Number(val('goal')));
@@ -1360,7 +2101,7 @@
       const title = val('title');
       const date = val('date');
       if (!title || !date) return;
-      state.dates.push({ id: uid(), title, date, yearly: f.elements.yearly.checked });
+      state.dates.push({ id: uid(), title, date, yearly: f.elements.yearly.checked, ts: Date.now() });
       ui.dateForm = false;
     } else if (kind === 'mem') {
       const m = state.mems.find((x) => x.id === ui.mem);
@@ -1372,13 +2113,13 @@
     } else if (kind === 'place') {
       const title = val('place-title');
       if (!title || !ui.placeDraft) return;
-      state.places.push({ id: uid(), title, lat: ui.placeDraft.lat, lng: ui.placeDraft.lng });
+      state.places.push({ id: uid(), title, lat: ui.placeDraft.lat, lng: ui.placeDraft.lng, ts: Date.now() });
       Object.assign(ui, { placeAdd: false, placeDraft: null, placeTitle: '' });
     } else if (kind === 'letter') {
       const text = val('letter');
       const open = val('open');
       if (!text || !open || open <= iso(today())) return;
-      state.letters.push({ id: uid(), by: me, text, at: iso(today()), open, read: false });
+      state.letters.push({ id: uid(), by: me, text, at: iso(today()), open, read: false, ts: Date.now() });
       Object.assign(ui, { letterForm: false, letterDraft: '', letterDate: '' });
     } else if (kind === 'settings') {
       state.names = [val('n0') || 'Он', val('n1') || 'Она'];
@@ -1395,7 +2136,9 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
     if (!lock.on && hiddenAt && Date.now() - hiddenAt > RELOCK_MS && pinSaved()) lockNow();
+    retrySync();
   });
+  window.addEventListener('online', retrySync);
 
   // счётчик часов идёт сам; в полночь страница перерисовывается на новый день
   setInterval(() => {
@@ -1411,6 +2154,20 @@
   try { opened = sessionStorage.getItem(OPEN_KEY) === '1'; } catch (e) { /* не страшно */ }
   if (!pinSaved()) Object.assign(lock, { on: true, mode: 'new' });
   else if (!opened) Object.assign(lock, { on: true, mode: 'enter' });
+  readInvite();
+  const savedSync = FIREBASE.projectId ? syncSaved() : null;
+  if (savedSync) {
+    Object.assign(sync, { code: savedSync.code, me: savedSync.me === 1 ? 1 : 0, unsent: new Set(Array.isArray(savedSync.unsent) ? savedSync.unsent : []) });
+    state.viewer = sync.me;
+    syncStart('resume').catch(() => {});
+  }
   renderLock();
   render();
+  openInvite();
+  bioCheck().then(() => { if (document.visibilityState === 'visible') bioUnlock(); });
+
+  // запасная копия страницы в телефоне: открывается сразу и без связи
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  }
 })();

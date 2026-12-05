@@ -1,0 +1,22 @@
+rules_version = '2';
+
+// В хранилище лежит только шифр. Адрес общей папки (32 знака) вычисляется из общего кода,
+// угадать его нельзя; список папок закрыт. Кто знает адрес — читает и пишет.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function ok(space, kind) {
+      return space.matches('^[0-9a-f]{32}$') && (kind == 'items' || kind == 'blobs');
+    }
+
+    match /spaces/{space}/{kind}/{id} {
+      allow get, list, delete: if ok(space, kind);
+      allow create, update: if ok(space, kind)
+        && request.resource.data.keys().hasOnly(['iv', 'c', 't'])
+        && request.resource.data.iv is bytes
+        && request.resource.data.iv.size() == 12
+        && request.resource.data.c is bytes
+        && request.resource.data.c.size() <= (kind == 'blobs' ? 1000000 : 60000)
+        && request.resource.data.t == request.time;
+    }
+  }
+}
