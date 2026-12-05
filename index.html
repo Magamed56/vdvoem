@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0C0A14">
+<meta name="robots" content="noindex">
+<title>Вдвоём</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="styles.css">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script defer src="app.js"></script>
+</head>
+<body data-tab="home" class="is-locked">
+
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<div class="lock" id="lock" hidden></div>
+
+<header class="top" id="top"></header>
+
+<main class="grid">
+  <section class="tile hero t-home" id="hero" aria-label="Сколько мы вместе"></section>
+  <section class="tile q t-home" id="question" aria-label="Вопрос дня"></section>
+  <section class="tile notes t-home" id="notes" aria-label="Записки"></section>
+  <section class="tile soon t-home" id="soon" aria-label="Скоро"></section>
+
+  <section class="tile lists t-lists" id="lists" aria-label="Списки"></section>
+  <section class="tile fund t-lists" id="fund" aria-label="Копилка"></section>
+
+  <section class="tile mem t-mem" id="mem" aria-label="Воспоминания"></section>
+  <section class="tile places t-mem" id="places" aria-label="Места">
+    <div id="places-head"></div>
+    <div class="map" id="map"></div>
+    <div id="places-body"></div>
+  </section>
+  <section class="tile letters t-mem" id="letters" aria-label="Письма в будущее"></section>
+  <section class="past t-mem" id="past" aria-label="Ответы"></section>
+
+  <section class="tile quiz t-play" id="quiz" aria-label="Игра «Знаешь меня?»"></section>
+  <section class="tile ideas t-play" id="ideas" aria-label="Идея свидания"></section>
+</main>
+
+<nav class="nav" id="nav" aria-label="Разделы"></nav>
+
+<input type="file" id="photo-input" accept="image/*" hidden>
+<input type="file" id="mem-input" accept="image/*" hidden>
+
+<dialog id="shot" aria-label="Воспоминание"><div id="shot-body"></div></dialog>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form id="settings-form">
+    <h2 id="settings-title">Настройки</h2>
+    <label>Первое имя
+      <input class="input" name="n0" maxlength="20" required>
+    </label>
+    <label>Второе имя
+      <input class="input" name="n1" maxlength="20" required>
+    </label>
+    <label>Вместе с
+      <input class="input" type="date" name="start" required>
+    </label>
+    <div class="row">
+      <button class="btn btn-main" type="submit">Сохранить</button>
+      <button class="btn" type="button" data-action="settings-close">Закрыть</button>
+    </div>
+    <div class="row">
+      <button class="btn btn-sm" type="button" data-action="pin-change">Сменить код</button>
+      <button class="btn btn-sm" type="button" data-action="photo-remove" id="photo-remove">Убрать фото</button>
+      <button class="btn btn-sm" type="button" data-action="reset">Вернуть пример</button>
+    </div>
+  </form>
+</dialog>
+
+</body>
+</html>
