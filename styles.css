@@ -1,4 +1,4 @@
-/* Вдвоём. У каждого свой цвет: синий и розовый. Всё общее — их перелив. */
+/* Дневник. У каждого свой цвет: синий и розовый. Всё общее — их перелив. */
 
 :root {
   --he: #6C8BFF;
@@ -279,26 +279,6 @@ button { cursor: pointer; }
 .pair { position: relative; display: flex; flex: none; }
 .pair .ava { --s: 3.3rem; border: 3px solid var(--bg); }
 .pair .ava + .ava { margin-left: -.8rem; }
-.pair-heart {
-  position: absolute;
-  left: 50%;
-  bottom: -.4rem;
-  display: grid;
-  place-items: center;
-  width: 1.55rem;
-  height: 1.55rem;
-  margin-left: -.775rem;
-  border-radius: 50%;
-  background: #fff;
-  color: #E0366F;
-  font-size: .78rem;
-  animation: beat 2s ease-in-out infinite;
-}
-@keyframes beat {
-  0%, 36%, 100% { transform: scale(1); }
-  12% { transform: scale(1.22); }
-  24% { transform: scale(1.08); }
-}
 .pair-names { min-width: 0; margin-right: auto; }
 .pair-names strong { display: block; font-size: 1.1rem; font-weight: 700; letter-spacing: -.015em; line-height: 1.25; }
 .pair-names span { display: block; font-size: .875rem; color: var(--muted); }
@@ -904,7 +884,6 @@ body.is-locked .top, body.is-locked .grid, body.is-locked .nav { display: none; 
 
   .hero { min-height: 0; padding: 1rem; }
   .pair .ava { --s: 2.6rem; border-width: 2px; }
-  .pair-heart { width: 1.3rem; height: 1.3rem; margin-left: -.65rem; font-size: .68rem; }
   .pair-names strong { font-size: 1rem; }
   .pair-names span { font-size: .8125rem; }
   .big { gap: 0 .6rem; padding-top: .9rem; }
@@ -1007,6 +986,6 @@ body.is-locked .top, body.is-locked .grid, body.is-locked .nav { display: none; 
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aurora i, .pair-heart, .msg.reveal .bubble, .dots.is-bad { animation: none; }
+  .aurora i, .msg.reveal .bubble, .dots.is-bad { animation: none; }
   .btn, .check, .key, .quiz-opt, .dots i { transition: none; }
 }

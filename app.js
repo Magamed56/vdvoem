@@ -1,4 +1,4 @@
-// Вдвоём — образец. Данные лежат в localStorage этого браузера.
+// Дневник — образец. Данные лежат в localStorage этого браузера.
 (() => {
   'use strict';
 
@@ -72,7 +72,7 @@
   ];
 
   const ICONS = {
-    heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+    star: '<path d="m12 2.6 2.85 5.9 6.45.9-4.7 4.55 1.15 6.45L12 17.3l-5.75 3.1 1.15-6.45L2.7 9.4l6.45-.9Z"/>',
     plus: '<path d="M5 12h14M12 5v14"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
@@ -303,9 +303,9 @@
       let ann = new Date(t.getFullYear(), start.getMonth(), start.getDate());
       if (ann < t) ann = new Date(t.getFullYear() + 1, start.getMonth(), start.getDate());
       const y = ann.getFullYear() - start.getFullYear();
-      if (y > 0) out.push({ kind: 'ann', years: y, title: `${y} ${plural(y, 'год', 'года', 'лет')} вместе`, when: ann, of: 365 });
+      if (y > 0) out.push({ kind: 'ann', years: y, title: `${y} ${plural(y, 'год', 'года', 'лет')}`, when: ann, of: 365 });
       const round = Math.ceil(n / 100) * 100;
-      out.push({ kind: 'round', round, title: `${round}-й день вместе`, when: addDays(start, round - 1), of: 100 });
+      out.push({ kind: 'round', round, title: `${round}-й день`, when: addDays(start, round - 1), of: 100 });
     }
     for (const d of state.dates) {
       const src = parse(d.date);
@@ -356,7 +356,7 @@
     const keys = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" class="key" data-action="key" data-k="${n}">${n}</button>`).join('');
     box.innerHTML = `
       <div class="lock-box">
-        <span class="brand-mark">${icon('heart', 'fill')}</span>
+        <span class="brand-mark">${icon('star', 'fill')}</span>
         <p class="lock-title" aria-live="polite">${title}</p>
         <div class="dots${lock.bad ? ' is-bad' : ''}" role="img" aria-label="Введено ${lock.buf.length} из 4">${[0, 1, 2, 3].map((i) => `<i${i < lock.buf.length ? ' class="on"' : ''}></i>`).join('')}</div>
         <div class="pad">
@@ -425,7 +425,7 @@
   function renderTop() {
     const dark = state.theme === 'dark';
     $('#top').innerHTML = `
-      <div class="brand"><span class="brand-mark">${icon('heart', 'fill')}</span><h1>Вдвоём</h1></div>
+      <div class="brand"><span class="brand-mark">${icon('star', 'fill')}</span><h1>Дневник</h1></div>
       <div class="seg" role="group" aria-label="Кто смотрит">
         ${[0, 1].map((i) => `<button type="button" data-action="viewer" data-i="${i}" data-fk="viewer${i}" aria-pressed="${state.viewer === i}" aria-label="Смотрит ${name(i)}">${ava(i)}<span class="seg-name">${name(i)}</span></button>`).join('')}
       </div>
@@ -448,7 +448,7 @@
     const head = `
       ${state.photo ? `<div class="hero-photo" style="background-image:url('${state.photo}')"></div>` : ''}
       <div class="hero-top">
-        <div class="pair">${ava(0)}${ava(1)}<span class="pair-heart">${icon('heart', 'fill')}</span></div>
+        <div class="pair">${ava(0)}${ava(1)}</div>
         <div class="pair-names"><strong>${name(0)} и ${name(1)}</strong><span>с ${dayMonth(start)} ${start.getFullYear()}</span></div>
         <button type="button" class="icon-btn" data-action="photo" data-fk="photo" aria-label="${state.photo ? 'Сменить фото' : 'Добавить фото'}">${icon('camera')}</button>
       </div>`;
@@ -471,7 +471,7 @@
       </div>`;
 
     el.innerHTML = `${head}
-      <p class="big"><span class="big-num">${num(n)}</span><span class="big-word">${dayWord(n)} вместе</span></p>
+      <p class="big"><span class="big-num">${num(n)}</span><span class="big-word">${dayWord(n)}</span></p>
       <p class="big-sub">${spanText(s)}</p>
       <div class="stats">
         <div class="stat"><b>${num(weeks)}</b><span>${plural(weeks, 'неделя', 'недели', 'недель')}</span></div>
@@ -759,7 +759,7 @@
     const items = [...state.mems].sort((a, b) => (a.at < b.at ? 1 : -1));
     const cells = items.map((m, i) => `
       <li><button type="button" class="shot g${i % 4}" data-action="mem-open" data-id="${m.id}" data-fk="mem-${m.id}"${m.src ? ` style="background-image:url('${m.src}')"` : ''} aria-label="${esc(m.text || 'Фото')}, ${dateShort(m.at)}">
-        ${m.src ? '' : icon('heart', 'fill')}
+        ${m.src ? '' : icon('image')}
         <span class="shot-cap"><b>${esc(m.text)}</b><span>${dateShort(m.at)}</span></span>
       </button></li>`).join('');
     $('#mem').innerHTML = `
@@ -776,7 +776,7 @@
     if (!m) return;
     ui.mem = id;
     $('#shot-body').innerHTML = `
-      ${m.src ? `<img class="shot-img" src="${m.src}" alt="">` : `<div class="shot-blank g${state.mems.indexOf(m) % 4}">${icon('heart', 'fill')}</div>`}
+      ${m.src ? `<img class="shot-img" src="${m.src}" alt="">` : `<div class="shot-blank g${state.mems.indexOf(m) % 4}">${icon('image')}</div>`}
       <form data-form="mem">
         <input class="input" name="text" maxlength="60" placeholder="Подпись" aria-label="Подпись" value="${esc(m.text)}">
         <input class="input" type="date" name="at" required aria-label="Дата" value="${m.at}">
@@ -989,7 +989,7 @@
 
   function renderNav() {
     const tab = document.body.dataset.tab;
-    $('#nav').innerHTML = [['home', 'Главная', 'heart'], ['lists', 'Списки', 'list'], ['mem', 'Память', 'image'], ['play', 'Игры', 'game']]
+    $('#nav').innerHTML = [['home', 'Главная', 'home'], ['lists', 'Списки', 'list'], ['mem', 'Память', 'image'], ['play', 'Игры', 'game']]
       .map(([k, label, ic]) => `<button type="button" data-action="tab" data-tab="${k}" data-fk="tab-${k}" aria-current="${tab === k}">${icon(ic)}${label}</button>`).join('');
   }
 
@@ -1037,7 +1037,7 @@
     box.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < 14; i += 1) {
       const h = document.createElement('i');
-      h.innerHTML = icon('heart', 'fill');
+      h.innerHTML = icon('star', 'fill');
       h.style.setProperty('--dx', `${Math.round(Math.random() * 300 - 150)}px`);
       h.style.setProperty('--dy', `${-Math.round(120 + Math.random() * 170)}px`);
       h.style.setProperty('--rot', `${Math.round(Math.random() * 60 - 30)}deg`);
